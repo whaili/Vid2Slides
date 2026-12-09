@@ -2,19 +2,46 @@
 
 从包含 PPT 或演示文稿的视频（抖音、本地视频等）中，**零完整视频落盘**地自动提取幻灯片页面，支持渐进动画合并、VLM 核心页面精选、自动生成 Markdown 学习笔记，以及一键发布到 GitHub 在线阅读。
 
-- 产品需求文档：[prd.md](./prd.md)
-- 技术架构方案：[proposal.md](./proposal.md)
-- 在线笔记示例仓库：[whaili/vid2slides-notes](https://github.com/whaili/vid2slides-notes)
+- 产品需求文档：[docs/prd.md](./docs/prd.md)
+- 技术架构方案：[docs/proposal.md](./docs/proposal.md)
+- 在线笔记仓库：[whaili/vid2slides-notes](https://github.com/whaili/vid2slides-notes)
 
-## 核心特性
+## 目录结构
 
-- **平台适配器架构（`VideoSourceAdapter`）**：外层抽帧、动画合并、去重与导出流程完全平台无关，平台差异隔离在 `vid2slides/adapters/` 下：
-  - `DouyinChromeAdapter`：复用本机已登录 Chrome 解析签名流地址 + `ffmpeg` HTTP 流式分析与 Range Seek 抽帧（无需下载完整视频）
-  - `LocalFileAdapter`：本地 MP4/MOV/MKV 视频直接分析
-  - 后续可平滑扩展 B 站、YouTube 等适配器
-- **抗字幕 & 渐进动画合并**：换页检测自动屏蔽底部字幕区；自动合并同一页累加型动画的中间状态，配合段尾 `0.25s` 局部细查，只保留信息最完整的最终帧。
-- **VLM 精选核心页面 + 自动笔记**：将候选页分批拼成网格大图发送给 OpenAI 兼容视觉大模型（Qwen-VL / Gemini / GPT-4o / DeepSeek / Ollama），自动剔除过场页与过渡帧，生成按章节组织的 `notes.md`。
-- **一键发布 GitHub**：自动清洗视频标题、维护总目录 `README.md` 与文章双向导航，发布时默认转为 **720p WebP（q=82）** 兼顾外网加载速度与公式清晰度。
+```text
+Vid2Slides/
+├── README.md                     # 项目总览与使用手册
+├── pyproject.toml                # 包配置与 CLI 入口
+├── .env.example                  # VLM / GitHub 配置模板
+├── .gitignore
+├── docs/                         # 文档目录
+│   ├── prd.md                    # 产品需求文档 (v0.2)
+│   └── proposal.md               # 技术架构与实现方案 (v0.2)
+├── src/                          # 源码目录（标准 src-layout）
+│   └── vid2slides/
+│       ├── __init__.py
+│       ├── cli.py                # CLI 入口（vid2slides / vid2slides-curate / vid2slides-publish）
+│       ├── models.py             # 核心数据模型
+│       ├── pipeline.py           # 平台无关抽页流水线（抗字幕、动画合并、段尾细查、去重）
+│       ├── exporters.py          # 图片（JPG/WebP/PNG）与缩略图总览导出
+│       ├── curator.py            # VLM 核心页面精选与 Markdown 笔记生成
+│       ├── publisher.py          # GitHub 笔记发布与总目录维护
+│       └── adapters/             # 可插拔视频来源适配器层
+│           ├── __init__.py       # SourceRegistry 路由器
+│           ├── base.py           # VideoSourceAdapter 接口协议 + FFmpegStreamMixin
+│           ├── douyin.py         # 抖音适配器（复用 Chrome 登录态 + ffmpeg 流式读取）
+│           └── local.py          # 本地视频文件适配器
+└── output/                       # 运行产出目录（不入 Git）
+    └── <video_id>/
+        ├── slides/               # 原始抽取的全部页面
+        ├── preview_grid.jpg      # 全部页面缩略图总览
+        ├── slides_index.json     # 页面与时间戳索引
+        └── curated/              # VLM 精选产出
+            ├── slides/           # 精选核心页
+            ├── curated_grid.jpg  # 精选页缩略图总览
+            ├── curated_index.json
+            └── notes.md          # 分章节 Markdown 学习笔记
+```
 
 ## 安装
 
@@ -34,7 +61,7 @@ cp .env.example .env
 ## 快速使用
 
 ```bash
-# 1. 基础抽帧（默认输出 1080p JPG + 缩略图总览 preview_grid.jpg + slides_index.json）
+# 1. 基础抽帧（默认输出 1080p JPG 到 output/<video_id>/slides/ + preview_grid.jpg）
 .venv/bin/vid2slides "你的抖音分享文案或链接"
 
 # 2. 一步到位：抽帧 + VLM 精选核心页 + 发布到 GitHub（自动转 720p WebP）

@@ -14,4 +14,5 @@ vid2slides-curate = "vid2slides.cli:curate_main"
 vid2slides-publish = "vid2slides.cli:publish_main"
 
 [tool.setuptools.packages.find]
+where = ["src"]
 include = ["vid2slides*"]

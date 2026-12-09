@@ -26,10 +26,12 @@ def export_images(
     max_workers: int = 4,
 ) -> tuple[int, Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
+    slides_subdir = out_dir / "slides"
+    slides_subdir.mkdir(parents=True, exist_ok=True)
     fmt = img_format.lower()
     ext = "jpg" if fmt in ("jpg", "jpeg") else ("webp" if fmt == "webp" else "png")
 
-    for old in out_dir.glob("slide_*.*"):
+    for old in slides_subdir.glob("slide_*.*"):
         old.unlink()
 
     for idx, sl in enumerate(slides, 1):
@@ -43,7 +45,7 @@ def export_images(
                 adapter.fetch_hd_frame,
                 meta,
                 sl.rep_time,
-                out_dir / sl.filename,
+                slides_subdir / sl.filename,
                 crop_bottom,
                 ext,
             )
@@ -62,7 +64,7 @@ def build_contact_sheet(slides: list[SlideCandidate], out_dir: Path, cols: int =
     # Determine aspect ratio from first existing slide
     thumb_h = 270
     for sl in slides:
-        p = out_dir / sl.filename
+        p = (out_dir / "slides" / sl.filename) if (out_dir / "slides" / sl.filename).exists() else (out_dir / sl.filename)
         if p.exists():
             with Image.open(p) as im:
                 thumb_h = max(120, int(round(thumb_w * im.height / max(1, im.width))))
@@ -80,7 +82,7 @@ def build_contact_sheet(slides: list[SlideCandidate], out_dir: Path, cols: int =
         r, c = divmod(idx, cols)
         x = pad + c * (thumb_w + pad)
         y = pad + r * (thumb_h + label_h + pad)
-        img_path = out_dir / sl.filename
+        img_path = (out_dir / "slides" / sl.filename) if (out_dir / "slides" / sl.filename).exists() else (out_dir / sl.filename)
         if img_path.exists():
             im = Image.open(img_path).resize((thumb_w, thumb_h), Image.Resampling.LANCZOS)
             sheet.paste(im, (x, y))

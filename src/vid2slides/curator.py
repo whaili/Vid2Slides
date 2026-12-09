@@ -45,7 +45,7 @@ def resolve_vlm_config(
     env_file: Path | None = None,
     batch_size: int = 36,
 ) -> VLMConfig:
-    dotenv = load_dotenv(env_file or (Path(__file__).resolve().parent.parent / ".env"))
+    dotenv = load_dotenv(env_file or (Path(__file__).resolve().parents[2] / ".env"))
 
     def _get(*keys: str) -> str:
         for k in keys:
@@ -91,7 +91,7 @@ def build_batch_grid_jpeg(
 ) -> bytes:
     thumb_h = 248
     for sl in batch_slides:
-        p = slides_dir / sl["filename"]
+        p = (slides_dir / "slides" / sl["filename"]) if (slides_dir / "slides" / sl["filename"]).exists() else (slides_dir / sl["filename"])
         if p.exists():
             with Image.open(p) as im:
                 thumb_h = max(120, int(round(thumb_w * im.height / max(1, im.width))))
@@ -109,7 +109,7 @@ def build_batch_grid_jpeg(
         r, c = divmod(idx, cols)
         x = pad + c * (thumb_w + pad)
         y = pad + r * (thumb_h + label_h + pad)
-        p = slides_dir / sl["filename"]
+        p = (slides_dir / "slides" / sl["filename"]) if (slides_dir / "slides" / sl["filename"]).exists() else (slides_dir / sl["filename"])
         if p.exists():
             im = Image.open(p).resize((thumb_w, thumb_h), Image.Resampling.LANCZOS)
             sheet.paste(im, (x, y))
@@ -229,7 +229,7 @@ def build_curated_grid(
     thumb_w = 480
     thumb_h = 270
     for item in kept_items:
-        p = slides_dir / item["filename"]
+        p = (slides_dir / "slides" / item["filename"]) if (slides_dir / "slides" / item["filename"]).exists() else (slides_dir / item["filename"])
         if p.exists():
             with Image.open(p) as im:
                 thumb_h = max(120, int(round(thumb_w * im.height / max(1, im.width))))
@@ -247,7 +247,7 @@ def build_curated_grid(
         r, c = divmod(idx, cols)
         x = pad + c * (thumb_w + pad)
         y = pad + r * (thumb_h + label_h + pad)
-        p = slides_dir / item["filename"]
+        p = (slides_dir / "slides" / item["filename"]) if (slides_dir / "slides" / item["filename"]).exists() else (slides_dir / item["filename"])
         if p.exists():
             im = Image.open(p).resize((thumb_w, thumb_h), Image.Resampling.LANCZOS)
             sheet.paste(im, (x, y))
@@ -347,7 +347,7 @@ def curate_slides_dir(
     curated_slides_dir.mkdir(parents=True, exist_ok=True)
 
     for idx, item in enumerate(kept_sorted, 1):
-        src = slides_dir / item["filename"]
+        src = (slides_dir / "slides" / item["filename"]) if (slides_dir / "slides" / item["filename"]).exists() else (slides_dir / item["filename"])
         ext = src.suffix or ".png"
         cur_name = f"core_{idx:03d}_orig{item['page']:03d}_{_fmt_ts(item['rep_time']).replace(':', 'm')}s{ext}"
         item["curated_page"] = idx

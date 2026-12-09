@@ -52,7 +52,7 @@ def _run(cmd: list[str], cwd: Path | None = None, check: bool = True) -> subproc
 def resolve_github_repo(repo_arg: str | None = None) -> str:
     if repo_arg:
         return repo_arg.strip()
-    dotenv = load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+    dotenv = load_dotenv(Path(__file__).resolve().parents[2] / ".env")
     return os.environ.get("GITHUB_NOTES_REPO") or dotenv.get("GITHUB_NOTES_REPO") or "whaili/vid2slides-notes"
 
 
@@ -234,13 +234,13 @@ def publish_to_github(
         use_curated = True
     else:
         raw_items = base_meta.get("slides", [])
-        src_img_root = slides_dir
+        src_img_root = (slides_dir / "slides") if (slides_dir / "slides").exists() else slides_dir
         use_curated = False
 
     clean_title = title_override or clean_video_title(base_meta.get("title", ""), fallback=f"视频笔记 {video_id}")
     published_date = datetime.now().strftime("%Y-%m-%d")
 
-    cache_root = Path(__file__).resolve().parent.parent / ".publish_cache"
+    cache_root = Path(__file__).resolve().parents[2] / ".publish_cache"
     local_repo = _ensure_local_repo(target_repo, cache_root)
 
     note_dir = local_repo / "notes" / video_id
@@ -256,7 +256,8 @@ def publish_to_github(
         src_name = item.get("curated_filename") if use_curated else item.get("filename")
         src_path = src_img_root / src_name if src_name else (slides_dir / item["filename"])
         if not src_path.exists():
-            src_path = slides_dir / item["filename"]
+            alt = slides_dir / "slides" / item["filename"]
+            src_path = alt if alt.exists() else (slides_dir / item["filename"])
         if not src_path.exists():
             continue
         ts_slug = _fmt_ts(item["rep_time"]).replace(":", "m") + "s"

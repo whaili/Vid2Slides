@@ -56,7 +56,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--title", default=None, help="Optional custom clean title for published notes")
     parser.add_argument(
         "--out",
-        default=str(Path(__file__).resolve().parent.parent / "output"),
+        default=str(Path(__file__).resolve().parents[2] / "output"),
         help="Output base directory",
     )
     parser.add_argument("--keep-tab", action="store_true", help="Keep opened Chrome tab after resolution")
