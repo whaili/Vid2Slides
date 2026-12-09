@@ -127,9 +127,11 @@ end tell
         js = """(function(){
   const v = Array.from(document.querySelectorAll("video")).find(x => x.videoWidth > 0);
   if (v && !v.paused) { v.pause(); v.muted = true; }
-  const res = performance.getEntriesByType("resource")
-    .filter(e => e.name.includes("media-video") || (e.name.includes("douyinvod.com") && !e.name.includes("media-audio")));
-  const best = res.length ? res[res.length - 1].name : "";
+  const allRes = performance.getEntriesByType("resource");
+  const primary = allRes.filter(e => e.name.includes("media-video") && !e.name.includes("preview"));
+  const fallback = allRes.filter(e => e.name.includes("douyinvod.com") && !e.name.includes("media-audio") && !e.name.includes("preview"));
+  const picked = primary.length ? primary : fallback;
+  const best = picked.length ? picked[picked.length - 1].name : "";
   return JSON.stringify({
     title: document.title,
     stream_url: best,
@@ -154,9 +156,11 @@ end tell
                 self._close_tab(video_id)
             raise
 
+        if opened_new and not self.keep_tab:
+            self._close_tab(video_id)
+            opened_new = False
+
         if not info:
-            if opened_new and not self.keep_tab:
-                self._close_tab(video_id)
             raise RuntimeError(
                 "Timed out waiting for Douyin video stream in Chrome. "
                 "Please ensure Chrome is logged into douyin.com and retry."

@@ -43,3 +43,34 @@ class SlideCandidate:
             "tail_refined": self.tail_refined,
             "appearances": self.appearances,
         }
+
+
+import re as _re
+
+
+def clean_video_title(raw_title: str, fallback: str = "未命名视频笔记") -> str:
+    if not raw_title:
+        return fallback
+    t = raw_title.strip()
+    t = _re.sub(r"\s*[-–—|_]\s*(抖音|Douyin|哔哩哔哩|bilibili|YouTube).*$", "", t, flags=_re.I)
+    t = _re.sub(r"#\s*[^\s#]+", "", t)
+    t = _re.sub(r"\s+", " ", t).strip(" 。，、；：.,;:|/-—")
+    return t or fallback
+
+
+def parse_timestamp(val: str | float | int | None) -> float | None:
+    if val is None:
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip()
+    if not s:
+        return None
+    if ":" not in s:
+        return float(s)
+    parts = [float(x) for x in s.split(":")]
+    if len(parts) == 2:
+        return parts[0] * 60.0 + parts[1]
+    if len(parts) == 3:
+        return parts[0] * 3600.0 + parts[1] * 60.0 + parts[2]
+    raise ValueError(f"Invalid timestamp format: {val!r}")

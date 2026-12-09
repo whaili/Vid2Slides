@@ -6,6 +6,7 @@ from pathlib import Path
 
 from vid2slides.adapters import build_default_registry
 from vid2slides.curator import curate_slides_dir, resolve_vlm_config
+from vid2slides.models import parse_timestamp
 from vid2slides.exporters import export_images, write_index_json
 from vid2slides.pipeline import DetectionConfig, detect_slides_from_frames, refine_slide_tails
 from vid2slides.publisher import publish_to_github
@@ -18,6 +19,8 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("input_source", help="Share text, video URL (e.g. Douyin), or local file path")
     parser.add_argument("--fps", type=float, default=1.0, help="Low-res scan FPS (default: 1.0)")
+    parser.add_argument("--start", default=None, help="Optional start timestamp (e.g. 05:00 or 300)")
+    parser.add_argument("--end", default=None, help="Optional end timestamp (e.g. 15:00 or 900)")
     parser.add_argument(
         "--format",
         choices=["jpg", "webp", "png"],
@@ -77,7 +80,17 @@ def main(argv: list[str] | None = None) -> None:
 
         t1 = time.time()
         print(f"[3/6] Streaming low-res frames at {cfg.scan_fps} fps (zero full-video disk save)...")
-        frames, timestamps = adapter.stream_lowres_frames(meta, fps=cfg.scan_fps, size=cfg.scan_size)
+        t_start = parse_timestamp(args.start)
+        t_end = parse_timestamp(args.end)
+        time_range = None
+        if t_start is not None or t_end is not None:
+            s_val = t_start if t_start is not None else 0.0
+            e_val = t_end if t_end is not None else meta.duration
+            time_range = (s_val, e_val)
+            print(f"      Time range filter: {s_val:.1f}s -> {e_val:.1f}s")
+        frames, timestamps = adapter.stream_lowres_frames(
+            meta, fps=cfg.scan_fps, size=cfg.scan_size, time_range=time_range
+        )
         print(f"      Decoded {len(frames)} frames in {time.time() - t1:.1f}s")
 
         slides = detect_slides_from_frames(frames, timestamps, cfg)

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -13,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageDraw
+
+from vid2slides.models import clean_video_title
 
 
 @dataclass
@@ -207,17 +210,26 @@ def call_vlm_curate_batch(
         },
         method="POST",
     )
-    try:
-        with urllib.request.urlopen(req, timeout=cfg.timeout_sec) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        err_body = e.read().decode("utf-8", errors="replace")[:500]
-        raise RuntimeError(f"VLM API HTTP {e.code}: {err_body}") from e
-
-    content = body["choices"][0]["message"]["content"]
-    if isinstance(content, list):
-        content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
-    return _extract_json_object(content)
+    last_err: Exception | None = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=cfg.timeout_sec) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            content = body["choices"][0]["message"]["content"]
+            if isinstance(content, list):
+                content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+            return _extract_json_object(content)
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="replace")[:500]
+            last_err = RuntimeError(f"VLM API HTTP {e.code}: {err_body}")
+            if 400 <= e.code < 500 and e.code != 429:
+                raise last_err from e
+        except Exception as e:
+            last_err = e
+        if attempt < 2:
+            time.sleep(1.5 * (attempt + 1))
+    assert last_err is not None
+    raise last_err
 
 
 def build_curated_grid(
@@ -265,7 +277,7 @@ def write_curated_notes(
     curated_dir: Path,
 ) -> Path:
     lines = [
-        f"# {meta.get('title', meta.get('video_id', 'Vid2Slides'))}",
+        f"# {clean_video_title(meta.get('title', ''), fallback=str(meta.get('video_id', 'Vid2Slides')))}",
         "",
         f"- 原视频：{meta.get('canonical_url', '')}",
         f"- 原始页数：{meta.get('slide_count', 0)} 页 → 精选核心页：**{len(kept_items)} 页**",

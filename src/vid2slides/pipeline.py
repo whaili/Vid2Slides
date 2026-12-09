@@ -210,9 +210,19 @@ def refine_slide_tails(
     tasks: list[tuple[int, float, float, np.ndarray]] = []
 
     for i, sl in enumerate(slides):
-        # Only refine if the representative frame is near the tail of its segment
+        # Only refine if the representative frame is at the tail AND content was still growing
+        # (or the segment is very short), avoiding unnecessary HTTP seeks on static slides.
         if (sl.end_time - sl.rep_time) > step * 1.1:
             continue
+        if sl.frame_count > 2 and sl.rep_idx > 0:
+            prev_roi = lowres_frames[sl.rep_idx - 1, :y1, :]
+            curr_roi = lowres_frames[sl.rep_idx, :y1, :]
+            tail_mad = float(np.mean(np.abs(curr_roi.astype(np.int16) - prev_roi.astype(np.int16))))
+            prev_e_cnt = int(compute_edges(prev_roi, cfg.edge_thresh).sum())
+            curr_e_cnt = int(compute_edges(curr_roi, cfg.edge_thresh).sum())
+            growth = (curr_e_cnt - prev_e_cnt) / max(1, prev_e_cnt)
+            if tail_mad < 1.2 and growth < 0.03:
+                continue
         next_start = slides[i + 1].start_time if (i + 1) < len(slides) else meta.duration
         window_start = sl.rep_time
         window_end = min(next_start, sl.rep_time + step * 1.2)
