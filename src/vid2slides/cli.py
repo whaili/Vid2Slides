@@ -43,6 +43,13 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Run VLM core-slide curation after extraction",
     )
+    parser.add_argument(
+        "--vlm-provider",
+        choices=["auto", "agy", "api"],
+        default=None,
+        help="VLM provider: auto (AGY local subscription first, fallback to .env API), agy, or api",
+    )
+    parser.add_argument("--agy-model", default=None, help="AGY model name (default: gemini-4-neon-medium)")
     parser.add_argument("--vlm-base-url", default=None, help="OpenAI-compatible VLM base URL")
     parser.add_argument("--vlm-api-key", default=None, help="VLM API key")
     parser.add_argument("--vlm-model", default=None, help="VLM model name")
@@ -127,6 +134,8 @@ def main(argv: list[str] | None = None) -> None:
                 base_url=args.vlm_base_url,
                 api_key=args.vlm_api_key,
                 model=args.vlm_model,
+                provider=args.vlm_provider,
+                agy_model=args.agy_model,
             )
             curate_slides_dir(out_dir, vlm_cfg)
 
@@ -148,6 +157,13 @@ def curate_main(argv: list[str] | None = None) -> None:
         description="Curate core slides & generate Markdown notes from an existing Vid2Slides output folder using a VLM.",
     )
     parser.add_argument("slides_dir", help="Path to output/<video_id> directory containing slides_index.json")
+    parser.add_argument(
+        "--vlm-provider",
+        choices=["auto", "agy", "api"],
+        default=None,
+        help="VLM provider: auto (AGY first, fallback to .env API), agy, or api",
+    )
+    parser.add_argument("--agy-model", default=None, help="AGY model name (default: gemini-4-neon-medium)")
     parser.add_argument("--vlm-base-url", default=None, help="OpenAI-compatible VLM base URL")
     parser.add_argument("--vlm-api-key", default=None, help="VLM API key")
     parser.add_argument("--vlm-model", default=None, help="VLM model name")
@@ -159,6 +175,8 @@ def curate_main(argv: list[str] | None = None) -> None:
         api_key=args.vlm_api_key,
         model=args.vlm_model,
         batch_size=args.batch_size,
+        provider=args.vlm_provider,
+        agy_model=args.agy_model,
     )
     curate_slides_dir(Path(args.slides_dir).expanduser().resolve(), cfg)
 

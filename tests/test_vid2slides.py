@@ -1,9 +1,20 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
 from vid2slides.adapters import build_default_registry
-from vid2slides.curator import _extract_json_object
+from vid2slides.curator import (
+    DEFAULT_AGY_MODEL,
+    VLMConfig,
+    _curate_batch_with_fallback,
+    _extract_json_object,
+    call_agy_curate_batch,
+    resolve_vlm_config,
+)
 from vid2slides.models import clean_video_title, parse_timestamp
 from vid2slides.pipeline import DetectionConfig, detect_slides_from_frames
 
@@ -71,6 +82,81 @@ class TestVid2SlidesCore(unittest.TestCase):
         self.assertEqual(reg.match("分享视频 https://v.douyin.com/B78FGTaiURg/").name, "douyin")
         with self.assertRaises(ValueError):
             reg.match("https://example.com/unknown")
+
+    def test_resolve_vlm_config_defaults_and_modes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fake_agy = Path(td) / "agy"
+            fake_agy.write_text("#!/bin/sh\n", encoding="utf-8")
+            env_file = Path(td) / ".env"
+            env_file.write_text(
+                f"AGY_BIN={fake_agy}\nVLM_BASE_URL=https://api.example.com\nVLM_API_KEY=k\nVLM_MODEL=m\n",
+                encoding="utf-8",
+            )
+            cfg = resolve_vlm_config(env_file=env_file)
+            self.assertEqual(cfg.provider, "auto")
+            self.assertEqual(cfg.agy_model, DEFAULT_AGY_MODEL)
+            self.assertTrue(cfg.has_agy_config)
+            self.assertTrue(cfg.has_api_config)
+
+            api_only = resolve_vlm_config(env_file=env_file, provider="api")
+            self.assertEqual(api_only.provider, "api")
+
+    def test_curate_batch_agy_first_and_api_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fake_agy = Path(td) / "agy"
+            fake_agy.write_text("#!/bin/sh\n", encoding="utf-8")
+            batch_dir = Path(td) / "_batches"
+            batch_dir.mkdir()
+            cfg = VLMConfig(
+                provider="auto",
+                agy_model="gemini-4-neon-medium",
+                agy_bin=str(fake_agy),
+                base_url="https://api.example.com",
+                api_key="test-key",
+                model="deepseek-flash",
+            )
+            batch = [{"page": 1, "rep_time": 1.0, "filename": "slide_001.jpg"}]
+
+            with (
+                mock.patch("vid2slides.curator.call_agy_curate_batch", return_value={"kept": [{"page": 1}], "dropped": []}) as m_agy,
+                mock.patch("vid2slides.curator.call_vlm_curate_batch") as m_api,
+            ):
+                res, prov, mod = _curate_batch_with_fallback(cfg, "Demo", batch, b"jpeg", batch_dir, 1, 1)
+                self.assertEqual(prov, "agy")
+                self.assertEqual(mod, "gemini-4-neon-medium")
+                self.assertEqual(len(res["kept"]), 1)
+                m_agy.assert_called_once()
+                m_api.assert_not_called()
+
+            with (
+                mock.patch("vid2slides.curator.call_agy_curate_batch", side_effect=RuntimeError("quota exceeded")) as m_agy,
+                mock.patch("vid2slides.curator.call_vlm_curate_batch", return_value={"kept": [{"page": 1}], "dropped": []}) as m_api,
+            ):
+                res, prov, mod = _curate_batch_with_fallback(cfg, "Demo", batch, b"jpeg", batch_dir, 1, 1)
+                self.assertEqual(prov, "api")
+                self.assertEqual(mod, "deepseek-flash")
+                self.assertEqual(len(res["kept"]), 1)
+                m_agy.assert_called_once()
+                m_api.assert_called_once()
+
+    def test_call_agy_curate_batch_parses_json_envelope(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fake_agy = Path(td) / "agy"
+            fake_agy.write_text("#!/bin/sh\n", encoding="utf-8")
+            grid_path = Path(td) / "batch_01.jpg"
+            grid_path.write_bytes(b"fake-jpg")
+            cfg = VLMConfig(provider="agy", agy_model="gemini-4-neon-medium", agy_bin=str(fake_agy))
+            batch = [{"page": 1, "rep_time": 1.0}]
+            fake_stdout = json.dumps(
+                {
+                    "status": "SUCCESS",
+                    "response": '```json\n{"kept": [{"page": 1, "section": "01", "title": "T", "summary": "S"}], "dropped": []}\n```',
+                }
+            )
+            fake_proc = mock.Mock(returncode=0, stdout=fake_stdout, stderr="")
+            with mock.patch("subprocess.run", return_value=fake_proc):
+                parsed = call_agy_curate_batch(cfg, "Demo", batch, grid_path, 1, 1)
+                self.assertEqual(parsed["kept"][0]["page"], 1)
 
 
 if __name__ == "__main__":

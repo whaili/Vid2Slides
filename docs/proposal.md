@@ -85,7 +85,7 @@ class VideoSourceAdapter(Protocol):
 ### 3.2 各平台适配器职责
 - **`DouyinChromeAdapter`（阶段一）**：
   - 从分享文案提取短链（如 `https://v.douyin.com/...`）并跟随 302 跳转得到 `video_id`。
-  - 通过 AppleScript 复用本机已打开并登录的 Chrome，打开/复用标签页、暂停静音播放并提取视频元信息与签名流 URL，完成后自动关闭临时标签页。
+  - 通过 AppleScript（`argv` 传参）复用本机已登录 Chrome 打开/复用标签页、暂停静音播放并提取视频元信息与签名流 URL，完成后自动关闭临时标签页；如遇登录弹窗且 `.env` 配置了 `DOUYIN_PHONE` / `DOUYIN_PWD`，自动切换「密码登录」提交；若触发风控验证或超时则保留并前置标签页提示人工确认。
   - 通过 `ffmpeg` 携带 `Referer: https://www.douyin.com/` 执行流式低分扫描与并发 Range Seek 高清抽帧（含 3 次自动重试）。
 - **`LocalFileAdapter`（阶段一）**：直接用 `ffprobe` / `ffmpeg` 读取本地文件，用于回归测试与无法在线访问时的手动兜底。
 - **`BilibiliAdapter`（阶段二）**：解析 `BV`/`av`/`b23.tv` 链接，复用 Chrome 登录态或 DASH 视频流接入同一套 `ffmpeg` 流式读取基类。
@@ -159,11 +159,12 @@ class VideoSourceAdapter(Protocol):
 ## 9. 分阶段实施路线
 
 ### 阶段一：核心架构与抖音闭环（当前阶段）
-- [x] 验证抖音 Chrome 取流 + `ffmpeg` 零落盘流式分析可行性（已完成 29 分钟 1080p 实测）。
-- [ ] 重构原型为 **`VideoSourceAdapter` 抽象层 + 稳定核心框架**（内置 `DouyinChromeAdapter` 与 `LocalFileAdapter`）。
-- [ ] 补齐**段尾 0.25s 精细采样**与更强的渐进动画合并（只保留信息最全的最终状态）。
-- [ ] 支持可选底部字幕裁剪参数（默认保留完整 16:9）。
-- [ ] 输出高清 PNG/JPG + `preview_grid.jpg` + `slides_index.json`，随后补齐 PDF 与图片型 PPTX 导出。
+- [x] 验证抖音 Chrome 取流 + `ffmpeg` 零落盘流式分析可行性（已完成 29 分钟 1080p 与 47 分钟近 4K 实测）。
+- [x] 重构原型为 **`VideoSourceAdapter` 抽象层 + 稳定核心框架**（内置 `DouyinChromeAdapter` 与 `LocalFileAdapter`）。
+- [x] 补齐**段尾 0.25s 精细采样**与更强的渐进动画合并（只保留信息最全的最终状态）。
+- [x] 支持可选底部字幕裁剪参数（默认保留完整 16:9）。
+- [x] 接入 VLM 核心页精选（默认优先本机 `agy` 订阅 `gemini-4-neon-medium`，失败自动回退 `.env` OpenAI 兼容 API）与 GitHub 笔记自动发布。
+- [ ] 输出高清 PNG/JPG + `preview_grid.jpg` + `slides_index.json`（已完成），后续补齐 PDF 与图片型 PPTX 导出。
 
 ### 阶段二：多平台扩展与交互预览
 - 新增 `BilibiliAdapter`、`GenericBrowserAdapter`（`<canvas>` 兜底）。
@@ -184,4 +185,4 @@ class VideoSourceAdapter(Protocol):
 | 动画最后 0.5 秒新增内容 | 截到次完整状态 | 引入换页前段尾 0.25s 局部加密采样，选边缘最丰富的稳定帧 |
 | 底部字幕频繁刷新 | 误触发大量重复页 | 换页与去重算法默认屏蔽底部字幕区；输出默认保留原画幅并提供可选裁剪 |
 | 跨章节复用同底图（如目录高亮） | 误合并或时间戳错乱 | 非相邻段采用严格去重阈值，且绝不用后段帧覆盖首次出现的时间戳 |
-| 长期未登录或登录态过期 | 无法获取视频流 | 检测登录状态与 `stream_url` 超时，给出清晰的“请在 Chrome 登录对应平台后重试”提示 |
+| 长期未登录或登录态过期 | 无法获取视频流 | 检测到登录弹窗时自动尝试 `.env` 密码登录；若触发风控验证或超时，保留并前置 Chrome 标签页，明确提示 `DOUYIN_VERIFICATION_REQUIRED` / `DOUYIN_LOGIN_REQUIRED` |

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -17,15 +18,29 @@ from PIL import Image, ImageDraw
 
 from vid2slides.models import clean_video_title
 
+DEFAULT_AGY_MODEL = "gemini-4-neon-medium"
+
 
 @dataclass
 class VLMConfig:
-    base_url: str
-    api_key: str
-    model: str
+    provider: str = "auto"  # "auto" (agy -> api fallback) | "agy" | "api"
+    agy_model: str = DEFAULT_AGY_MODEL
+    agy_bin: str = ""
+    agy_timeout_sec: int = 300
+    base_url: str = ""
+    api_key: str = ""
+    model: str = ""
     batch_size: int = 36
     timeout_sec: int = 120
     target_ratio: str = "25%~45%"
+
+    @property
+    def has_api_config(self) -> bool:
+        return bool(self.base_url and self.api_key and self.model)
+
+    @property
+    def has_agy_config(self) -> bool:
+        return bool(self.agy_bin and Path(self.agy_bin).exists())
 
 
 def load_dotenv(env_path: Path) -> dict[str, str]:
@@ -41,12 +56,30 @@ def load_dotenv(env_path: Path) -> dict[str, str]:
     return vals
 
 
+def _find_agy_binary(explicit: str = "") -> str:
+    if explicit and Path(explicit).expanduser().exists():
+        return str(Path(explicit).expanduser())
+    found = shutil.which("agy")
+    if found:
+        return found
+    for cand in (
+        Path.home() / ".local" / "bin" / "agy",
+        Path("/opt/homebrew/bin/agy"),
+        Path("/usr/local/bin/agy"),
+    ):
+        if cand.exists():
+            return str(cand)
+    return ""
+
+
 def resolve_vlm_config(
     base_url: str | None = None,
     api_key: str | None = None,
     model: str | None = None,
     env_file: Path | None = None,
     batch_size: int = 36,
+    provider: str | None = None,
+    agy_model: str | None = None,
 ) -> VLMConfig:
     dotenv = load_dotenv(env_file or (Path(__file__).resolve().parents[2] / ".env"))
 
@@ -57,28 +90,53 @@ def resolve_vlm_config(
                 return v.strip()
         return ""
 
+    final_provider = (provider or _get("VLM_PROVIDER") or "auto").strip().lower()
+    if final_provider not in ("auto", "agy", "api"):
+        raise ValueError(f"Unsupported VLM provider: {final_provider!r} (expected: auto, agy, api)")
+
+    final_agy_model = (agy_model or _get("AGY_MODEL") or DEFAULT_AGY_MODEL).strip()
+    final_agy_bin = _find_agy_binary(_get("AGY_BIN"))
+
     final_base = (base_url or _get("VLM_BASE_URL", "OPENAI_BASE_URL")).rstrip("/")
     final_key = api_key or _get("VLM_API_KEY", "OPENAI_API_KEY")
     final_model = model or _get("VLM_MODEL", "OPENAI_MODEL")
 
-    missing = []
-    if not final_base:
-        missing.append("VLM_BASE_URL")
-    if not final_key:
-        missing.append("VLM_API_KEY")
-    if not final_model:
-        missing.append("VLM_MODEL")
-    if missing:
-        raise RuntimeError(
-            f"Missing VLM configuration: {', '.join(missing)}. "
-            "Set them in .env, environment variables, or CLI flags."
-        )
-    return VLMConfig(
+    cfg = VLMConfig(
+        provider=final_provider,
+        agy_model=final_agy_model,
+        agy_bin=final_agy_bin,
         base_url=final_base,
         api_key=final_key,
         model=final_model,
         batch_size=batch_size,
     )
+
+    if final_provider == "agy" and not cfg.has_agy_config:
+        raise RuntimeError(
+            "VLM provider is set to 'agy', but 'agy' CLI was not found in PATH or ~/.local/bin/agy."
+        )
+
+    if final_provider == "api" and not cfg.has_api_config:
+        missing = [
+            k
+            for k, v in (
+                ("VLM_BASE_URL", final_base),
+                ("VLM_API_KEY", final_key),
+                ("VLM_MODEL", final_model),
+            )
+            if not v
+        ]
+        raise RuntimeError(
+            f"Missing VLM API configuration: {', '.join(missing)}. "
+            "Set them in .env, environment variables, or CLI flags."
+        )
+
+    if final_provider == "auto" and not cfg.has_agy_config and not cfg.has_api_config:
+        raise RuntimeError(
+            "Neither local 'agy' CLI nor VLM API (.env: VLM_BASE_URL/VLM_API_KEY/VLM_MODEL) is configured."
+        )
+
+    return cfg
 
 
 def _fmt_ts(sec: float) -> str:
@@ -139,18 +197,14 @@ def _extract_json_object(text: str) -> dict[str, Any]:
     return json.loads(text)
 
 
-def call_vlm_curate_batch(
-    cfg: VLMConfig,
+def _build_curate_prompt(
     video_title: str,
-    batch_slides: list[dict[str, Any]],
-    grid_jpeg: bytes,
+    page_nums: list[int],
     batch_idx: int,
     total_batches: int,
-) -> dict[str, Any]:
-    page_nums = [s["page"] for s in batch_slides]
-    b64 = base64.b64encode(grid_jpeg).decode("ascii")
-
-    prompt = f"""你是一个专业的技术课程与演示文稿（PPT）整理专家。
+    target_ratio: str,
+) -> str:
+    return f"""你是一个专业的技术课程与演示文稿（PPT）整理专家。
 这张网格大图是知识类视频《{video_title}》的第 {batch_idx}/{total_batches} 批候选用页，包含页面编号 {page_nums[0]} 到 {page_nums[-1]}（每张小图底部黄字标注了 `PAGE #编号 [时间戳]`）。
 
 请你严格完成**精选核心页面**任务：
@@ -160,7 +214,7 @@ def call_vlm_curate_batch(
    - 画面发暗的淡入淡出转场帧；
    - 相邻两页中信息量较少、已被后一页完全包含的动画中间状态页；
    - 纯举例铺垫、信息密度很低的页面。
-3. 整体保留比例建议控制在 {cfg.target_ratio} 左右（视本批干货密度灵活调整，宁缺毋滥，但绝不漏掉核心公式和关键架构图）。
+3. 整体保留比例建议控制在 {target_ratio} 左右（视本批干货密度灵活调整，宁缺毋滥，但绝不漏掉核心公式和关键架构图）。
 
 请**仅输出合法 JSON**（不要输出多余解释），格式如下：
 {{
@@ -179,6 +233,90 @@ def call_vlm_curate_batch(
     }}
   ]
 }}"""
+
+
+def call_agy_curate_batch(
+    cfg: VLMConfig,
+    video_title: str,
+    batch_slides: list[dict[str, Any]],
+    grid_path: Path,
+    batch_idx: int,
+    total_batches: int,
+) -> dict[str, Any]:
+    if not cfg.has_agy_config:
+        raise RuntimeError("Local 'agy' CLI binary is not available.")
+
+    page_nums = [s["page"] for s in batch_slides]
+    base_prompt = _build_curate_prompt(
+        video_title, page_nums, batch_idx, total_batches, cfg.target_ratio
+    )
+    prompt = (
+        f"请先使用 read_file 读取本地图片文件 {grid_path}，不要执行任何其他命令或修改文件。"
+        f"读完图片后，严格按下面要求仅输出 JSON：\n\n{base_prompt}"
+    )
+
+    cmd = [
+        cfg.agy_bin,
+        "-p",
+        prompt,
+        "--model",
+        cfg.agy_model,
+        "--add-dir",
+        str(grid_path.parent),
+        "--output-format",
+        "json",
+        "--disable-slash-commands",
+        "--dangerously-skip-permissions",
+        "--print-timeout",
+        f"{cfg.agy_timeout_sec}s",
+    ]
+    env = os.environ.copy()
+    env["PATH"] = f"{Path.home() / '.local' / 'bin'}:/opt/homebrew/bin:/usr/local/bin:" + env.get("PATH", "")
+
+    r = subprocess.run(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=cfg.agy_timeout_sec + 30,
+        check=False,
+    )
+    if r.returncode != 0:
+        err = (r.stderr or r.stdout or "").strip()[:500]
+        raise RuntimeError(f"agy CLI exited with code {r.returncode}: {err}")
+
+    stdout = r.stdout.strip()
+    if not stdout:
+        raise RuntimeError("agy CLI returned empty output.")
+
+    envelope = _extract_json_object(stdout)
+    if envelope.get("status") != "SUCCESS":
+        raise RuntimeError(f"agy CLI did not succeed: {str(envelope)[:400]}")
+
+    response_text = envelope.get("response", "")
+    if not isinstance(response_text, str) or not response_text.strip():
+        raise RuntimeError("agy CLI returned empty 'response' field.")
+
+    parsed = _extract_json_object(response_text)
+    if not isinstance(parsed.get("kept"), list):
+        raise RuntimeError("agy CLI response JSON is missing 'kept' list.")
+    return parsed
+
+
+def call_vlm_curate_batch(
+    cfg: VLMConfig,
+    video_title: str,
+    batch_slides: list[dict[str, Any]],
+    grid_jpeg: bytes,
+    batch_idx: int,
+    total_batches: int,
+) -> dict[str, Any]:
+    page_nums = [s["page"] for s in batch_slides]
+    b64 = base64.b64encode(grid_jpeg).decode("ascii")
+    prompt = _build_curate_prompt(
+        video_title, page_nums, batch_idx, total_batches, cfg.target_ratio
+    )
 
     url = cfg.base_url
     if not url.endswith("/chat/completions"):
@@ -309,6 +447,42 @@ def write_curated_notes(
     return notes_path
 
 
+def _curate_batch_with_fallback(
+    cfg: VLMConfig,
+    video_title: str,
+    batch: list[dict[str, Any]],
+    grid_bytes: bytes,
+    batch_dir: Path,
+    b_idx: int,
+    total_batches: int,
+) -> tuple[dict[str, Any], str, str]:
+    """Run curation for a single batch, returning (result_dict, used_provider, used_model)."""
+    if cfg.provider in ("auto", "agy") and cfg.has_agy_config:
+        grid_path = batch_dir / f"batch_{b_idx:02d}.jpg"
+        grid_path.write_bytes(grid_bytes)
+        print(
+            f"[VLM {b_idx}/{total_batches}] Sending pages "
+            f"#{batch[0]['page']}..#{batch[-1]['page']} ({len(batch)} slides) to AGY ({cfg.agy_model})..."
+        )
+        try:
+            res = call_agy_curate_batch(cfg, video_title, batch, grid_path, b_idx, total_batches)
+            return res, "agy", cfg.agy_model
+        except Exception as e:
+            if cfg.provider == "agy" or not cfg.has_api_config:
+                raise
+            print(
+                f"[VLM {b_idx}/{total_batches}] AGY failed ({e}); "
+                f"falling back to .env API ({cfg.model})..."
+            )
+
+    print(
+        f"[VLM {b_idx}/{total_batches}] Sending pages "
+        f"#{batch[0]['page']}..#{batch[-1]['page']} ({len(batch)} slides) to API ({cfg.model})..."
+    )
+    res = call_vlm_curate_batch(cfg, video_title, batch, grid_bytes, b_idx, total_batches)
+    return res, "api", cfg.model
+
+
 def curate_slides_dir(
     slides_dir: Path,
     cfg: VLMConfig,
@@ -324,35 +498,43 @@ def curate_slides_dir(
     batches = [slides[i : i + cfg.batch_size] for i in range(0, len(slides), cfg.batch_size)]
     kept_map: dict[int, dict[str, Any]] = {}
     dropped_list: list[dict[str, Any]] = []
+    used_providers: list[str] = []
+    used_models: list[str] = []
 
-    for b_idx, batch in enumerate(batches, 1):
-        print(
-            f"[VLM {b_idx}/{len(batches)}] Sending pages "
-            f"#{batch[0]['page']}..#{batch[-1]['page']} ({len(batch)} slides) to {cfg.model}..."
-        )
-        grid_bytes = build_batch_grid_jpeg(batch, slides_dir)
-        result = call_vlm_curate_batch(
-            cfg,
-            meta.get("title", ""),
-            batch,
-            grid_bytes,
-            b_idx,
-            len(batches),
-        )
-        for item in result.get("kept", []):
-            pno = int(item["page"])
-            if pno in by_page:
-                merged = dict(by_page[pno])
-                merged["section"] = item.get("section", "")
-                merged["title"] = item.get("title", "")
-                merged["summary"] = item.get("summary", "")
-                kept_map[pno] = merged
-        for d in result.get("dropped", []):
-            dropped_list.append(d)
+    curated_dir = slides_dir / "curated"
+    batch_dir = curated_dir / "_batches"
+    batch_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        for b_idx, batch in enumerate(batches, 1):
+            grid_bytes = build_batch_grid_jpeg(batch, slides_dir)
+            result, used_prov, used_mod = _curate_batch_with_fallback(
+                cfg,
+                meta.get("title", ""),
+                batch,
+                grid_bytes,
+                batch_dir,
+                b_idx,
+                len(batches),
+            )
+            used_providers.append(used_prov)
+            used_models.append(used_mod)
+            for item in result.get("kept", []):
+                pno = int(item["page"])
+                if pno in by_page:
+                    merged = dict(by_page[pno])
+                    merged["section"] = item.get("section", "")
+                    merged["title"] = item.get("title", "")
+                    merged["summary"] = item.get("summary", "")
+                    kept_map[pno] = merged
+            for d in result.get("dropped", []):
+                dropped_list.append(d)
+    finally:
+        if batch_dir.exists():
+            shutil.rmtree(batch_dir, ignore_errors=True)
 
     kept_sorted = [kept_map[p] for p in sorted(kept_map.keys())]
 
-    curated_dir = slides_dir / "curated"
     curated_slides_dir = curated_dir / "slides"
     if curated_slides_dir.exists():
         shutil.rmtree(curated_slides_dir)
@@ -370,10 +552,14 @@ def curate_slides_dir(
     grid_path = build_curated_grid(kept_sorted, slides_dir, curated_dir / "curated_grid.jpg")
     notes_path = write_curated_notes(meta, kept_sorted, curated_dir)
 
+    final_provider = ",".join(dict.fromkeys(used_providers)) or cfg.provider
+    final_model = ",".join(dict.fromkeys(used_models)) or (cfg.agy_model if cfg.provider == "agy" else cfg.model)
+
     out_meta = {
         "video_id": meta.get("video_id"),
         "title": meta.get("title"),
-        "model": cfg.model,
+        "provider": final_provider,
+        "model": final_model,
         "original_count": len(slides),
         "curated_count": len(kept_sorted),
         "kept": kept_sorted,
@@ -383,7 +569,7 @@ def curate_slides_dir(
     json_path.write_text(json.dumps(out_meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
     print(
-        f"CURATION DONE: {len(slides)} -> {len(kept_sorted)} core slides!\n"
+        f"CURATION DONE ({final_provider}: {final_model}): {len(slides)} -> {len(kept_sorted)} core slides!\n"
         f"  Curated slides: {curated_slides_dir}\n"
         f"  Curated grid:   {grid_path}\n"
         f"  Markdown notes: {notes_path}\n"
