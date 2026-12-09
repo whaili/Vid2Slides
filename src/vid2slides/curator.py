@@ -435,7 +435,7 @@ def write_curated_notes(
             lines.append("")
             current_section = sec
         item_in_sec += 1
-        num_label = f"{sec_idx}.{item_in_sec}" if sec_idx > 0 else f"{idx}"
+        num_label = f"{item_in_sec}." if sec_idx > 0 else f"{idx}."
         ts_str = _fmt_ts(item["rep_time"])
         title = item.get("title") or f"第 {item['page']} 页"
         summary = item.get("summary") or ""

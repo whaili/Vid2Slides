@@ -49,10 +49,10 @@ class TestVid2SlidesCore(unittest.TestCase):
             published_date="2026-12-09",
         )
         self.assertIn("## 一、整体认知", md)
-        self.assertIn("### 1.1 总览（`00:04`，原第 1 页）", md)
-        self.assertIn("### 1.2 公式（`00:24`，原第 3 页）", md)
+        self.assertIn("### 1. 总览（`00:04`，原第 1 页）", md)
+        self.assertIn("### 2. 公式（`00:24`，原第 3 页）", md)
         self.assertIn("## 二、训练", md)
-        self.assertIn("### 2.1 预训练（`01:00`，原第 5 页）", md)
+        self.assertIn("### 1. 预训练（`01:00`，原第 5 页）", md)
 
     def test_parse_timestamp(self) -> None:
         self.assertIsNone(parse_timestamp(None))
