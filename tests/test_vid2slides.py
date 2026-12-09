@@ -15,7 +15,8 @@ from vid2slides.curator import (
     call_agy_curate_batch,
     resolve_vlm_config,
 )
-from vid2slides.models import clean_video_title, parse_timestamp
+from vid2slides.models import clean_video_title, format_section_heading, parse_timestamp
+from vid2slides.publisher import _render_article_readme
 from vid2slides.pipeline import DetectionConfig, detect_slides_from_frames
 
 
@@ -31,6 +32,27 @@ class TestVid2SlidesCore(unittest.TestCase):
         raw = "大模型训练全过程及其基本原理。# 大模型训练 #大模型入门 #科技干货分享 - 抖音"
         self.assertEqual(clean_video_title(raw), "大模型训练全过程及其基本原理")
         self.assertEqual(clean_video_title("   ", fallback="默认标题"), "默认标题")
+
+    def test_distinct_section_and_slide_numbering(self) -> None:
+        self.assertEqual(format_section_heading(1, "01 整体认知"), "一、整体认知")
+        self.assertEqual(format_section_heading(2, "02 核心训练"), "二、核心训练")
+        md = _render_article_readme(
+            title="测试笔记",
+            canonical_url="https://example.com",
+            platform="douyin",
+            original_count=10,
+            items=[
+                {"page": 1, "rep_time": 4, "section": "01 整体认知", "title": "总览", "summary": "s1", "pub_filename": "a.webp"},
+                {"page": 3, "rep_time": 24, "section": "01 整体认知", "title": "公式", "summary": "s2", "pub_filename": "b.webp"},
+                {"page": 5, "rep_time": 60, "section": "02 训练", "title": "预训练", "summary": "s3", "pub_filename": "c.webp"},
+            ],
+            published_date="2026-12-09",
+        )
+        self.assertIn("## 一、整体认知", md)
+        self.assertIn("### 1.1 总览（`00:04`，原第 1 页）", md)
+        self.assertIn("### 1.2 公式（`00:24`，原第 3 页）", md)
+        self.assertIn("## 二、训练", md)
+        self.assertIn("### 2.1 预训练（`01:00`，原第 5 页）", md)
 
     def test_parse_timestamp(self) -> None:
         self.assertIsNone(parse_timestamp(None))

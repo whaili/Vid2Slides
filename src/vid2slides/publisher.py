@@ -12,6 +12,7 @@ from typing import Any
 from PIL import Image
 
 from vid2slides.curator import load_dotenv
+from vid2slides.models import format_section_heading
 
 GH_BIN = shutil.which("gh") or "/opt/homebrew/bin/gh"
 GIT_BIN = shutil.which("git") or "/usr/bin/git"
@@ -129,11 +130,14 @@ def _render_article_readme(
     items: list[dict[str, Any]],
     published_date: str,
 ) -> str:
-    sections: list[str] = []
+    raw_sections: list[str] = []
     for item in items:
         sec = (item.get("section") or "").strip()
-        if sec and sec not in sections:
-            sections.append(sec)
+        if sec and sec not in raw_sections:
+            raw_sections.append(sec)
+    formatted_sections = {
+        sec: format_section_heading(i, sec) for i, sec in enumerate(raw_sections, 1)
+    }
 
     lines = [
         "[← 返回总目录](../../README.md)",
@@ -147,27 +151,35 @@ def _render_article_readme(
         "",
     ]
 
-    if sections:
+    if raw_sections:
         lines.append("## 📑 本篇目录")
         lines.append("")
-        for sec in sections:
-            lines.append(f"- [{sec}](#{_gh_anchor(sec)})")
+        for sec in raw_sections:
+            heading = formatted_sections[sec]
+            lines.append(f"- [{heading}](#{_gh_anchor(heading)})")
         lines.append("")
 
     lines.append("---")
     lines.append("")
 
     current_sec = ""
+    sec_idx = 0
+    item_in_sec = 0
     for idx, item in enumerate(items, 1):
         sec = (item.get("section") or "").strip()
         if sec and sec != current_sec:
-            lines.append(f"## {sec}")
+            sec_idx += 1
+            item_in_sec = 0
+            heading = formatted_sections.get(sec) or format_section_heading(sec_idx, sec)
+            lines.append(f"## {heading}")
             lines.append("")
             current_sec = sec
+        item_in_sec += 1
+        num_label = f"{sec_idx}.{item_in_sec}" if sec_idx > 0 else f"{idx}"
         ts_str = _fmt_ts(item["rep_time"])
         slide_title = (item.get("title") or "").strip() or f"第 {item['page']} 页"
         summary = (item.get("summary") or "").strip()
-        lines.append(f"### {idx:02d}. {slide_title}（`{ts_str}`，原第 {item['page']} 页）")
+        lines.append(f"### {num_label} {slide_title}（`{ts_str}`，原第 {item['page']} 页）")
         lines.append("")
         if summary:
             lines.append(f"> {summary}")

@@ -16,7 +16,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw
 
-from vid2slides.models import clean_video_title
+from vid2slides.models import clean_video_title, format_section_heading
 
 DEFAULT_AGY_MODEL = "gemini-4-neon-medium"
 
@@ -221,7 +221,7 @@ def _build_curate_prompt(
   "kept": [
     {{
       "page": 13,
-      "section": "01 整体认知",
+      "section": "整体认知",
       "title": "简短页面标题(6-16字)",
       "summary": "一句话概括该页核心知识点"
     }}
@@ -424,17 +424,23 @@ def write_curated_notes(
         "",
     ]
     current_section = ""
+    sec_idx = 0
+    item_in_sec = 0
     for idx, item in enumerate(kept_items, 1):
         sec = (item.get("section") or "").strip()
         if sec and sec != current_section:
-            lines.append(f"## {sec}")
+            sec_idx += 1
+            item_in_sec = 0
+            lines.append(f"## {format_section_heading(sec_idx, sec)}")
             lines.append("")
             current_section = sec
+        item_in_sec += 1
+        num_label = f"{sec_idx}.{item_in_sec}" if sec_idx > 0 else f"{idx}"
         ts_str = _fmt_ts(item["rep_time"])
         title = item.get("title") or f"第 {item['page']} 页"
         summary = item.get("summary") or ""
         rel_img = f"slides/{item['curated_filename']}"
-        lines.append(f"### {idx:02d}. {title}（{ts_str}，原第 {item['page']} 页）")
+        lines.append(f"### {num_label} {title}（{ts_str}，原第 {item['page']} 页）")
         lines.append("")
         if summary:
             lines.append(f"> {summary}")
