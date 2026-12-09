@@ -1,0 +1,17 @@
+[project]
+name = "vid2slides"
+version = "0.2.0"
+description = "Extract presentation slides from videos via pluggable platform adapters."
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "pillow>=10.0",
+]
+
+[project.scripts]
+vid2slides = "vid2slides.cli:main"
+vid2slides-curate = "vid2slides.cli:curate_main"
+vid2slides-publish = "vid2slides.cli:publish_main"
+
+[tool.setuptools.packages.find]
+include = ["vid2slides*"]

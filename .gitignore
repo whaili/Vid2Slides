@@ -1,0 +1,8 @@
+.venv/
+.env
+output/
+*.egg-info/
+__pycache__/
+*.pyc
+.DS_Store
+.publish_cache/
